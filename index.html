@@ -1,0 +1,384 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>zstd encoder / decoder</title>
+<style>
+  :root {
+    --bg: #0f1115;
+    --panel: #171a21;
+    --panel-2: #1d212b;
+    --border: #2a2f3a;
+    --text: #e6e8ee;
+    --muted: #9aa3b2;
+    --accent: #6ea8fe;
+    --accent-2: #3b82f6;
+    --good: #34d399;
+    --bad: #f87171;
+    --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font: 14px/1.5 system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+  }
+  .wrap { max-width: 920px; margin: 0 auto; padding: 28px 20px 60px; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  .sub { color: var(--muted); margin: 0 0 22px; }
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 16px;
+    margin-bottom: 16px;
+  }
+  label { display: block; font-weight: 600; margin-bottom: 8px; }
+  textarea {
+    width: 100%;
+    min-height: 150px;
+    resize: vertical;
+    background: var(--panel-2);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 12px;
+    font-family: var(--mono);
+    font-size: 13px;
+  }
+  textarea:focus, select:focus, input[type=number]:focus { outline: 2px solid var(--accent-2); outline-offset: 1px; }
+  .row { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; margin-top: 12px; }
+  .grow { flex: 1; }
+  select, button, .filebtn, input[type=number] {
+    background: var(--panel-2);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 9px 14px;
+    font-size: 14px;
+    cursor: pointer;
+  }
+  input[type=number] { width: 72px; cursor: text; }
+  button.primary { background: var(--accent-2); border-color: var(--accent-2); color: #fff; font-weight: 600; }
+  button.primary:hover { background: #2f6fe0; }
+  button:hover, .filebtn:hover { border-color: var(--accent); }
+  .seg { display: inline-flex; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+  .seg label { margin: 0; }
+  .seg input { display: none; }
+  .seg span {
+    display: block; padding: 8px 14px; cursor: pointer; color: var(--muted);
+    border-right: 1px solid var(--border); user-select: none;
+  }
+  .seg label:last-child span { border-right: none; }
+  .seg input:checked + span { background: var(--accent-2); color: #fff; }
+  .modes { margin-bottom: 16px; }
+  .modes span { padding: 10px 18px; }
+  .seglabel { color: var(--muted); font-weight: 600; }
+  .levelwrap { display: inline-flex; align-items: center; gap: 8px; }
+  .levelwrap label { margin: 0; font-weight: 600; }
+  .meta { color: var(--muted); font-size: 12px; margin-bottom: 8px; }
+  #output {
+    white-space: pre-wrap;
+    word-break: break-word;
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 12px;
+    min-height: 120px;
+    font-family: var(--mono);
+    font-size: 13px;
+  }
+  .status { font-size: 13px; min-height: 20px; }
+  .status.ok { color: var(--good); }
+  .status.err { color: var(--bad); }
+  .status.busy { color: var(--accent); }
+  .hint { color: var(--muted); font-size: 12px; }
+  input[type=file] { display: none; }
+  .hidden { display: none !important; }
+  code { background: var(--panel-2); padding: 1px 5px; border-radius: 4px; font-family: var(--mono); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>zstd encoder / decoder</h1>
+  <p class="sub">Compress text to a Zstandard blob, or decompress one back to text — fully in your browser, nothing is uploaded.</p>
+
+  <div class="seg modes" id="mode">
+    <label><input type="radio" name="mode" value="decode" checked><span>Decode &nbsp;(zstd → text)</span></label>
+    <label><input type="radio" name="mode" value="encode"><span>Encode &nbsp;(text → zstd)</span></label>
+  </div>
+
+  <div class="card">
+    <label id="inLabel" for="input">Compressed input</label>
+    <textarea id="input" placeholder="Paste a Base64 or hex-encoded zstd blob here…"></textarea>
+    <div class="row">
+      <span class="seglabel" id="fmtLabel">Input as</span>
+      <div class="seg" id="fmt">
+        <label id="autoOpt"><input type="radio" name="fmt" value="auto" checked><span>Auto-detect</span></label>
+        <label><input type="radio" name="fmt" value="base64"><span>Base64</span></label>
+        <label><input type="radio" name="fmt" value="hex"><span>Hex</span></label>
+      </div>
+      <div class="levelwrap hidden" id="levelWrap">
+        <label for="level">Level</label>
+        <input type="number" id="level" min="1" max="22" value="10" />
+      </div>
+      <div class="grow"></div>
+      <label class="filebtn" id="fileLabel" for="file">Load .zst file…</label>
+      <input type="file" id="file" />
+      <button id="clear">Clear</button>
+      <button id="action" class="primary">Decode</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <label>Output</label>
+    <div class="row">
+      <div class="status" id="status"></div>
+      <div class="grow"></div>
+      <button id="download" class="hidden">Download .zst</button>
+      <button id="copy">Copy output</button>
+    </div>
+    <div class="meta" id="meta">&nbsp;</div>
+    <div id="output"></div>
+  </div>
+
+  <p class="hint">
+    Uses the <code>@bokuweb/zstd-wasm</code> WebAssembly build (loaded from a CDN on first use, so it needs
+    internet once). Compression levels range from 1 (fastest) to 22 (smallest). Binary blobs are most
+    commonly passed around as Base64.
+  </p>
+</div>
+
+<script>
+(function () {
+  const $ = (id) => document.getElementById(id);
+  const inputEl = $("input"), outputEl = $("output"), statusEl = $("status"), metaEl = $("meta");
+  const inLabel = $("inLabel"), fmtLabel = $("fmtLabel"), actionBtn = $("action");
+  const levelWrap = $("levelWrap"), levelEl = $("level"), autoOpt = $("autoOpt");
+  const fileLabel = $("fileLabel"), downloadBtn = $("download");
+
+  let mode = "decode";
+  let fileBytes = null;     // raw bytes from a loaded .zst file (decode mode)
+  let lastEncoded = null;   // compressed bytes from the last encode (for download)
+
+  // ---- lazy-load the zstd WASM engine ----
+  // The package's raw ESM build (dist/web/index.web.js) uses extensionless relative
+  // imports (e.g. './simple/decompress') that a browser's native loader can't resolve.
+  // jsDelivr's auto-bundled "+esm" entry rewrites those, so we import that. The .wasm is
+  // fetched from the dist folder and passed explicitly to init().
+  const MODULE_URL = "https://cdn.jsdelivr.net/npm/@bokuweb/zstd-wasm@0.0.22/+esm";
+  const WASM_URL = "https://cdn.jsdelivr.net/npm/@bokuweb/zstd-wasm@0.0.22/dist/web/zstd.wasm";
+  let readyPromise = null, zstd = null;
+  function ensureReady() {
+    if (!readyPromise) {
+      readyPromise = (async () => {
+        const mod = await import(MODULE_URL);
+        await mod.init(WASM_URL);
+        zstd = mod;
+      })();
+    }
+    return readyPromise;
+  }
+
+  // ---- helpers ----
+  function setStatus(msg, kind) {
+    statusEl.textContent = msg;
+    statusEl.className = "status" + (kind ? " " + kind : "");
+  }
+  function getFormat() { return document.querySelector('input[name="fmt"]:checked').value; }
+
+  function base64ToBytes(s) {
+    s = s.replace(/\s+/g, "").replace(/-/g, "+").replace(/_/g, "/");
+    const bin = atob(s);
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  }
+  function bytesToBase64(bytes) {
+    let bin = "";
+    const chunk = 0x8000;
+    for (let i = 0; i < bytes.length; i += chunk) {
+      bin += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+    }
+    return btoa(bin);
+  }
+  function hexToBytes(s) {
+    s = s.replace(/0x/gi, "").replace(/[\s,]+/g, "");
+    if (s.length % 2 !== 0) throw new Error("Hex string has an odd number of digits.");
+    if (/[^0-9a-fA-F]/.test(s)) throw new Error("Hex string contains non-hex characters.");
+    const out = new Uint8Array(s.length / 2);
+    for (let i = 0; i < out.length; i++) out[i] = parseInt(s.substr(i * 2, 2), 16);
+    return out;
+  }
+  function bytesToHex(bytes) {
+    let s = "";
+    for (let i = 0; i < bytes.length; i++) s += bytes[i].toString(16).padStart(2, "0");
+    return s;
+  }
+  function looksLikeHex(s) {
+    const t = s.replace(/0x/gi, "").replace(/[\s,]+/g, "");
+    return t.length > 0 && t.length % 2 === 0 && /^[0-9a-fA-F]+$/.test(t);
+  }
+  function parseInput(text, fmt) {
+    if (fmt === "base64") return base64ToBytes(text);
+    if (fmt === "hex") return hexToBytes(text);
+    return looksLikeHex(text) ? hexToBytes(text) : base64ToBytes(text); // auto
+  }
+
+  const ZSTD_MAGIC = [0x28, 0xb5, 0x2f, 0xfd];
+  function isZstd(b) {
+    return b.length >= 4 && b[0] === ZSTD_MAGIC[0] && b[1] === ZSTD_MAGIC[1] && b[2] === ZSTD_MAGIC[2] && b[3] === ZSTD_MAGIC[3];
+  }
+  function fmtBytes(n) {
+    if (n < 1024) return n + " B";
+    if (n < 1024 * 1024) return (n / 1024).toFixed(1) + " KB";
+    return (n / 1024 / 1024).toFixed(2) + " MB";
+  }
+
+  // ---- main action ----
+  async function run() {
+    outputEl.textContent = "";
+    metaEl.innerHTML = "&nbsp;";
+    lastEncoded = null;
+    downloadBtn.disabled = true;
+    setStatus("Loading zstd engine…", "busy");
+
+    try {
+      await ensureReady();
+    } catch (e) {
+      readyPromise = null; // allow a retry on the next click
+      const hint = location.protocol === "file:"
+        ? " Some browsers block this when the file is opened directly — serve the folder over http:// (see the README)."
+        : " Check your internet connection and reload.";
+      setStatus("Couldn't load the zstd engine: " + ((e && e.message) || e) + "." + hint, "err");
+      console.error("zstd engine load failed:", e);
+      return;
+    }
+
+    try {
+      if (mode === "encode") encode(); else decode();
+    } catch (e) {
+      setStatus((mode === "encode" ? "Encoding" : "Decoding") + " failed: " + e.message, "err");
+    }
+  }
+
+  function decode() {
+    let bytes;
+    if (fileBytes) {
+      bytes = fileBytes;
+    } else {
+      const text = inputEl.value.trim();
+      if (!text) { setStatus("Nothing to decode — paste a blob or load a file.", "err"); return; }
+      bytes = parseInput(text, getFormat());
+    }
+
+    if (!isZstd(bytes)) {
+      setStatus("Warning: input doesn't start with the zstd magic number (28 b5 2f fd). Trying anyway…", "err");
+    }
+
+    const out = zstd.decompress(bytes);
+    let text;
+    try { text = new TextDecoder("utf-8", { fatal: false }).decode(out); }
+    catch (e) { text = "[Decoded data is not valid UTF-8 text]"; }
+
+    outputEl.textContent = text;
+    metaEl.textContent = "Input " + fmtBytes(bytes.length) + " → decompressed " + fmtBytes(out.length)
+      + "  (ratio " + (out.length / bytes.length).toFixed(1) + "×)";
+    if (statusEl.className.indexOf("err") === -1) setStatus("Decoded successfully.", "ok");
+  }
+
+  function encode() {
+    const text = inputEl.value;
+    if (!text) { setStatus("Nothing to encode — type some text first.", "err"); return; }
+
+    let level = parseInt(levelEl.value, 10);
+    if (isNaN(level) || level < 1) level = 1;
+    if (level > 22) level = 22;
+
+    const raw = new TextEncoder().encode(text);
+    const compressed = zstd.compress(raw, level);
+    lastEncoded = compressed;
+
+    const fmt = getFormat() === "hex" ? "hex" : "base64";
+    outputEl.textContent = fmt === "hex" ? bytesToHex(compressed) : bytesToBase64(compressed);
+
+    const ratio = raw.length ? (raw.length / compressed.length) : 0;
+    metaEl.textContent = "Original " + fmtBytes(raw.length) + " → compressed " + fmtBytes(compressed.length)
+      + "  (" + ratio.toFixed(1) + "× smaller, level " + level + ")";
+    downloadBtn.disabled = false;
+    setStatus("Encoded successfully.", "ok");
+  }
+
+  // ---- mode switching ----
+  function updateModeUI() {
+    mode = document.querySelector('input[name="mode"]:checked').value;
+    const enc = mode === "encode";
+    inLabel.textContent = enc ? "Text to compress" : "Compressed input";
+    inputEl.placeholder = enc ? "Type or paste the text you want to compress…" : "Paste a Base64 or hex-encoded zstd blob here…";
+    fmtLabel.textContent = enc ? "Output as" : "Input as";
+    actionBtn.textContent = enc ? "Encode" : "Decode";
+    levelWrap.classList.toggle("hidden", !enc);
+    fileLabel.classList.toggle("hidden", enc);
+    autoOpt.classList.toggle("hidden", enc);
+    downloadBtn.classList.toggle("hidden", !enc);
+    if (enc && getFormat() === "auto") document.querySelector('input[name="fmt"][value="base64"]').checked = true;
+    // reset transient state/results on mode change
+    outputEl.textContent = ""; metaEl.innerHTML = "&nbsp;"; setStatus("");
+    fileBytes = null; $("file").value = ""; lastEncoded = null; downloadBtn.disabled = true;
+  }
+
+  // ---- wiring ----
+  $("action").addEventListener("click", run);
+  document.querySelectorAll('input[name="mode"]').forEach(r => r.addEventListener("change", updateModeUI));
+
+  $("clear").addEventListener("click", function () {
+    inputEl.value = "";
+    outputEl.textContent = "";
+    metaEl.innerHTML = "&nbsp;";
+    fileBytes = null; lastEncoded = null;
+    $("file").value = "";
+    downloadBtn.disabled = true;
+    setStatus("");
+    inputEl.focus();
+  });
+
+  $("copy").addEventListener("click", async function () {
+    try { await navigator.clipboard.writeText(outputEl.textContent); setStatus("Output copied to clipboard.", "ok"); }
+    catch (e) { setStatus("Couldn't copy: " + e.message, "err"); }
+  });
+
+  downloadBtn.addEventListener("click", function () {
+    if (!lastEncoded) return;
+    const blob = new Blob([lastEncoded], { type: "application/zstd" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url; a.download = "compressed.zst";
+    document.body.appendChild(a); a.click(); a.remove();
+    URL.revokeObjectURL(url);
+  });
+
+  $("file").addEventListener("change", function (e) {
+    const f = e.target.files[0];
+    if (!f) return;
+    const reader = new FileReader();
+    reader.onload = function () {
+      fileBytes = new Uint8Array(reader.result);
+      inputEl.value = "[loaded file: " + f.name + ", " + fmtBytes(fileBytes.length) + "]";
+      setStatus("File loaded — click Decode.", "ok");
+    };
+    reader.readAsArrayBuffer(f);
+  });
+
+  inputEl.addEventListener("input", function () { fileBytes = null; }); // typing cancels a loaded file
+
+  inputEl.addEventListener("keydown", function (e) {
+    if ((e.ctrlKey || e.metaKey) && e.key === "Enter") { e.preventDefault(); run(); }
+  });
+
+  updateModeUI();
+})();
+</script>
+</body>
+</html>
